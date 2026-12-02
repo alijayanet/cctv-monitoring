@@ -592,9 +592,9 @@
         function initMap() {
             map = L.map('map', { zoomControl: false }).setView([-0.8173, 103.4616], 9);
             
-            // Define base layers
-            const streetLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-                attribution: '&copy; CARTO',
+            // Define base layers (100% keyless OpenStreetMap & Esri)
+            const streetLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors',
                 maxZoom: 19
             });
             
@@ -608,8 +608,8 @@
                 maxZoom: 19
             });
             
-            const labelsLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png', {
-                attribution: '&copy; CARTO',
+            const labelsLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+                attribution: '&copy; Esri',
                 maxZoom: 19
             });
             

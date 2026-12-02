@@ -284,8 +284,9 @@
         const zoom = parseInt(document.getElementById('map_default_zoom').value) || 13;
 
         settingsMap = L.map('settingsMap', { zoomControl: true }).setView([lat, lng], zoom);
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-            attribution: '&copy; CARTO'
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors',
+            maxZoom: 19
         }).addTo(settingsMap);
 
         const pinIcon = L.divIcon({
