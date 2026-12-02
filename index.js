@@ -430,7 +430,6 @@ if (basePath) {
     });
     // Also serve static files under the prefix
     app.use(basePath, express.static(path.join(__dirname, 'public')));
-    app.use(basePath + '/recordings', express.static(path.join(__dirname, 'recordings')));
     app.use(basePath + '/bukti_tf', express.static(path.join(__dirname, 'bukti_tf')));
 
 }
@@ -491,7 +490,6 @@ app.use((req, res, next) => {
     console.log(`[REQUEST] ${req.method} ${req.url}`);
     next();
 });
-app.use('/recordings', express.static(path.join(__dirname, 'recordings')));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use('/bukti_tf', express.static(path.join(__dirname, 'bukti_tf')));
 
@@ -573,6 +571,71 @@ app.use((req, res, next) => {
 const requireAuth = requireAuthUtil(ADMIN_USER);
 
 const requireApiAuth = requireApiAuthUtil(ADMIN_USER);
+
+// Recording access authorization helpers (unauthenticated visitors -> 'umum' only)
+function getPlayableLevelsForRequest(req) {
+    let playableLevels = ['umum'];
+    let isVVIP = false;
+    let customerId = null;
+
+    if (req.session && req.session.user) {
+        playableLevels = null; // Admin sees all
+    } else if (req.session && req.session.customer) {
+        const c = req.session.customer;
+        const level = (c.level || 'umum').toLowerCase();
+        customerId = c.id;
+
+        if (level === 'admin') {
+            playableLevels = null;
+        } else if (level === 'vvip') {
+            playableLevels = ['umum', 'member', 'vip', 'vvip'];
+            isVVIP = true;
+        } else if (level === 'pemerintahan') {
+            playableLevels = ['umum', 'member', 'vip', 'pemerintahan'];
+        } else if (level === 'vip') {
+            playableLevels = ['umum', 'member', 'vip'];
+        } else if (level === 'member') {
+            playableLevels = ['umum', 'member'];
+        } else {
+            playableLevels = ['umum'];
+        }
+    }
+
+    return { playableLevels, isVVIP, customerId };
+}
+
+function canAccessCameraRecordings(req, cameraRow) {
+    if (!cameraRow) return false;
+    const { playableLevels, isVVIP, customerId } = getPlayableLevelsForRequest(req);
+    if (playableLevels === null) return true;
+    const camLevel = String(cameraRow.level || 'umum').toLowerCase();
+    if (camLevel === 'vvip') {
+        return isVVIP && String(cameraRow.owner_id) === String(customerId);
+    }
+    return playableLevels.includes(camLevel);
+}
+
+function authorizeRecordingPathMiddleware(req, res, next) {
+    const match = String(req.path || '').match(/^\/cam_(\d+)(?:_input)?\//i);
+    if (!match) {
+        return res.status(403).send('Forbidden');
+    }
+    const cameraId = parseInt(match[1], 10);
+    db.get("SELECT id, nama, level, owner_id FROM cameras WHERE id = ?", [cameraId], (err, cam) => {
+        if (err) return res.status(500).send(err.message);
+        if (!cam) return res.status(404).send('Camera not found');
+        if (!canAccessCameraRecordings(req, cam)) {
+            return res.status(403).send('Akses rekaman ini memerlukan login sesuai level kamera.');
+        }
+        next();
+    });
+}
+
+const recordingsStaticHandler = express.static(path.join(__dirname, 'recordings'));
+app.use('/recordings', authorizeRecordingPathMiddleware, recordingsStaticHandler);
+if (basePath) {
+    app.use(basePath + '/recordings', authorizeRecordingPathMiddleware, recordingsStaticHandler);
+}
 
 // --- MediaMTX Helper Functions ---
 
@@ -1319,6 +1382,7 @@ app.get('/', (req, res) => {
 
         res.render('index', { 
             cameras: cameras, 
+            cameraStatus: cameraStatus,
             mediamtx: config.mediamtx,
             hlsBaseUrl: getHlsBaseUrl(req, config),
             site: config.site,
@@ -1331,39 +1395,14 @@ app.get('/', (req, res) => {
     });
 });
 
-// Public Archive (Recordings)
-app.get('/archive', requireAnyAuth, (req, res) => {
+// Public Archive (Recordings - 'umum' cameras accessible without login)
+app.get('/archive', (req, res) => {
     const selectedDate = (req.query && req.query.date) ? String(req.query.date) : new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Jakarta' }).slice(0, 10);
     const selectedCamId = (req.query && req.query.camera_id) ? String(req.query.camera_id) : '';
 
-    // Get authorized cameras based on user level (matching new rules)
-    let playableLevels = ['umum'];
+    // Get authorized cameras based on user level (guest defaults to 'umum')
+    const { playableLevels, isVVIP, customerId } = getPlayableLevelsForRequest(req);
     let params = [];
-    let isVVIP = false;
-    let customerId = null;
-
-    if (req.session && req.session.user) {
-        playableLevels = null;
-    } else if (req.session && req.session.customer) {
-        const c = req.session.customer;
-        const level = (c.level || 'umum').toLowerCase();
-        customerId = c.id;
-
-        if (level === 'admin') {
-            playableLevels = null;
-        } else if (level === 'vvip') {
-            playableLevels = ['umum', 'member', 'vip', 'vvip'];
-            isVVIP = true;
-        } else if (level === 'pemerintahan') {
-            playableLevels = ['umum', 'member', 'vip', 'pemerintahan'];
-        } else if (level === 'vip') {
-            playableLevels = ['umum', 'member', 'vip'];
-        } else if (level === 'member') {
-            playableLevels = ['umum', 'member'];
-        } else {
-            playableLevels = ['umum'];
-        }
-    }
 
     let query = "";
     if (playableLevels === null) {
@@ -1447,39 +1486,66 @@ app.get('/archive', requireAnyAuth, (req, res) => {
     });
 });
 
-// API to get recordings (for dynamic filtering in frontend)
-app.get('/api/recordings', requireAnyAuth, (req, res) => {
+// Public Recording Download (with path traversal & camera level verification)
+app.get('/archive/download', (req, res) => {
+    const rawFile = String(req.query?.file || '').trim();
+    if (!rawFile || rawFile.includes('\0')) {
+        return res.status(400).send('Parameter file tidak valid.');
+    }
+
+    const normalized = rawFile.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (normalized.split('/').includes('..')) {
+        return res.status(403).send('Akses ditolak.');
+    }
+
+    const relInsideRecordings = normalized.startsWith('recordings/')
+        ? normalized.slice('recordings/'.length)
+        : normalized;
+
+    const folderMatch = relInsideRecordings.match(/^cam_(\d+)(?:_input)?\//i);
+    if (!folderMatch) {
+        return res.status(403).send('Folder rekaman tidak valid.');
+    }
+
+    const recordingsDir = path.resolve(__dirname, 'recordings');
+    const fullPath = path.resolve(recordingsDir, relInsideRecordings);
+    if (!fullPath.startsWith(recordingsDir + path.sep)) {
+        return res.status(403).send('Akses ditolak.');
+    }
+
+    const cameraId = parseInt(folderMatch[1], 10);
+    db.get("SELECT id, nama, level, owner_id FROM cameras WHERE id = ?", [cameraId], (err, cam) => {
+        if (err) return res.status(500).send(err.message);
+        if (!cam) return res.status(404).send('Kamera tidak ditemukan.');
+        if (!canAccessCameraRecordings(req, cam)) {
+            return res.status(403).send('Silakan login untuk mengunduh rekaman kamera ini.');
+        }
+        if (!fs.existsSync(fullPath)) {
+            return res.status(404).send('File rekaman tidak ditemukan.');
+        }
+
+        const safeCamName = String(cam.nama || `cam_${cameraId}`)
+            .replace(/[^a-zA-Z0-9_-]+/g, '_')
+            .replace(/^_+|_+$/g, '');
+        const cleanBase = path.basename(fullPath).replace(/(\.mp4)+$/i, '.mp4');
+        const downloadName = `${safeCamName}_${cleanBase}`;
+
+        res.download(fullPath, downloadName, (dlErr) => {
+            if (dlErr && !res.headersSent) {
+                res.status(500).send('Gagal mengunduh file rekaman.');
+            }
+        });
+    });
+});
+
+// API to get recordings (for dynamic filtering in frontend - 'umum' open without login)
+app.get('/api/recordings', (req, res) => {
     const selectedDate = req.query.date || '';
     const cameraId = req.query.camera_id || '';
 
-    // Get authorized cameras based on user level (matching new unified rules)
-    let playableLevels = ['umum'];
+    // Get authorized cameras based on user level (guest defaults to 'umum')
+    const { playableLevels, isVVIP, customerId } = getPlayableLevelsForRequest(req);
     let camParams = [];
-    let isVVIP = false;
-    let customerId = null;
-
-    if (req.session && req.session.user) {
-        playableLevels = null; // Admin
-    } else if (req.session && req.session.customer) {
-        const c = req.session.customer;
-        const level = (c.level || 'umum').toLowerCase();
-        customerId = c.id;
-
-        if (level === 'admin') {
-            playableLevels = null;
-        } else if (level === 'vvip') {
-            playableLevels = ['umum', 'member', 'vip', 'vvip'];
-            isVVIP = true;
-        } else if (level === 'pemerintahan') {
-            playableLevels = ['umum', 'member', 'vip', 'pemerintahan'];
-        } else if (level === 'vip') {
-            playableLevels = ['umum', 'member', 'vip'];
-        } else if (level === 'member') {
-            playableLevels = ['umum', 'member'];
-        } else {
-            playableLevels = ['umum'];
-        }
-    }
 
     let camQuery = "";
     if (playableLevels === null) {
