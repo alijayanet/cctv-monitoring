@@ -3694,6 +3694,120 @@ app.get('/api/cameras', (req, res) => {
     });
 });
 
+// Server-side cached camera snapshot endpoint (lightweight multi-camera grid)
+const snapshotCache = new Map();
+const snapshotInFlight = new Map();
+const SNAPSHOT_CACHE_TTL_MS = 3000;
+
+function getSnapshotFfmpegPath() {
+    try {
+        if (process.platform === 'win32') {
+            const staticPath = require('ffmpeg-static');
+            if (staticPath && fs.existsSync(staticPath)) return staticPath;
+        }
+    } catch (_) {}
+    return 'ffmpeg';
+}
+
+function captureRtspFrameJpeg(rtspUrl) {
+    return new Promise((resolve, reject) => {
+        const ffmpegBin = getSnapshotFfmpegPath();
+        const args = [
+            '-y',
+            '-rtsp_transport', 'tcp',
+            '-i', rtspUrl,
+            '-frames:v', '1',
+            '-vf', 'scale=640:-2',
+            '-q:v', '6',
+            '-f', 'image2pipe',
+            '-vcodec', 'mjpeg',
+            'pipe:1'
+        ];
+        const proc = spawn(ffmpegBin, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+        const chunks = [];
+        let settled = false;
+
+        const timer = setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                try { proc.kill('SIGKILL'); } catch (_) {}
+                reject(new Error('Snapshot timeout'));
+            }
+        }, 5000);
+
+        proc.stdout.on('data', (chunk) => chunks.push(chunk));
+        proc.on('error', (err) => {
+            if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                reject(err);
+            }
+        });
+        proc.on('close', (code) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            const buf = Buffer.concat(chunks);
+            if (code === 0 && buf.length > 0) {
+                resolve(buf);
+            } else {
+                reject(new Error(`FFmpeg exited with code ${code}`));
+            }
+        });
+    });
+}
+
+app.get('/api/cameras/:id/snapshot', (req, res) => {
+    const cameraId = parseInt(req.params.id, 10);
+    if (!cameraId || !Number.isFinite(cameraId)) {
+        return res.status(400).json({ error: 'Invalid camera ID' });
+    }
+
+    db.get("SELECT id, nama, level, owner_id, camera_type FROM cameras WHERE id = ?", [cameraId], async (err, cam) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!cam) return res.status(404).json({ error: 'Camera not found' });
+        if (!canAccessCameraRecordings(req, cam)) {
+            return res.status(403).json({ error: 'Unauthorized for this camera level' });
+        }
+        if (cam.camera_type === 'embed') {
+            return res.status(400).json({ error: 'Embed camera does not support RTSP snapshot' });
+        }
+
+        const cached = snapshotCache.get(cameraId);
+        if (cached && (Date.now() - cached.ts) < SNAPSHOT_CACHE_TTL_MS) {
+            res.setHeader('Content-Type', 'image/jpeg');
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            return res.send(cached.buffer);
+        }
+
+        try {
+            let pending = snapshotInFlight.get(cameraId);
+            if (!pending) {
+                const rtspPort = config.mediamtx?.rtsp_port || 8555;
+                const primaryRtsp = `rtsp://127.0.0.1:${rtspPort}/cam_${cameraId}`;
+                const fallbackRtsp = `rtsp://127.0.0.1:${rtspPort}/cam_${cameraId}_input`;
+                pending = captureRtspFrameJpeg(primaryRtsp)
+                    .catch(() => captureRtspFrameJpeg(fallbackRtsp))
+                    .finally(() => snapshotInFlight.delete(cameraId));
+                snapshotInFlight.set(cameraId, pending);
+            }
+
+            const buf = await pending;
+            snapshotCache.set(cameraId, { buffer: buf, ts: Date.now() });
+            res.setHeader('Content-Type', 'image/jpeg');
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            return res.send(buf);
+        } catch (snapErr) {
+            if (cached && (Date.now() - cached.ts) < 15000) {
+                res.setHeader('Content-Type', 'image/jpeg');
+                res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+                return res.send(cached.buffer);
+            }
+            return res.status(503).json({ error: 'Snapshot unavailable' });
+        }
+    });
+});
+
 // API to get camera online/offline status
 app.get('/api/cameras/status', (req, res) => {
     db.all("SELECT id, nama FROM cameras", [], (err, rows) => {
