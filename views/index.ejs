@@ -944,18 +944,29 @@
         let viewMode = 'live';
         let hlsInstances = {};
         let snapshotTimers = {};
-        let playingLiveCameraIds = new Set(); // Empty by default: show realtime snapshot image until user clicks Play
+        const isAdminUser = Boolean(typeof userStatus !== 'undefined' && userStatus && userStatus.isAdmin);
+        let playingLiveCameraIds = new Set(); // Non-admin: empty by default (snapshot until Play)
+        let stoppedLiveCameraIds = new Set(); // Admin: empty by default (live until Stop)
         let map = null;
+
+        function isCameraPlayingLive(id) {
+            const key = String(id);
+            return isAdminUser ? !stoppedLiveCameraIds.has(key) : playingLiveCameraIds.has(key);
+        }
 
         function playCameraLive(id, event) {
             if (event) event.stopPropagation();
-            playingLiveCameraIds.add(String(id));
+            const key = String(id);
+            if (isAdminUser) stoppedLiveCameraIds.delete(key);
+            else playingLiveCameraIds.add(key);
             updateGrid();
         }
 
         function stopCameraLive(id, event) {
             if (event) event.stopPropagation();
-            playingLiveCameraIds.delete(String(id));
+            const key = String(id);
+            if (isAdminUser) stoppedLiveCameraIds.add(key);
+            else playingLiveCameraIds.delete(key);
             updateGrid();
         }
 
@@ -1078,6 +1089,7 @@
         function removeCameraFromGrid(cameraId, event) {
             if (event) event.stopPropagation();
             playingLiveCameraIds.delete(String(cameraId));
+            stoppedLiveCameraIds.delete(String(cameraId));
             const idx = selectedCameraIds.indexOf(String(cameraId));
             if (idx !== -1) {
                 selectedCameraIds.splice(idx, 1);
@@ -1254,7 +1266,7 @@
                 const statusInfo = cameraStatusData[id] || cameraStatusData[String(id)] || cameraStatusData[Number(id)];
                 const isKnownOffline = (statusInfo && statusInfo.online === false);
                 const isKnownOnline = (statusInfo && statusInfo.online === true);
-                const useSnapshotMode = !isMobileView && !isEmbed && !playingLiveCameraIds.has(String(id));
+                const useSnapshotMode = !isMobileView && !isEmbed && !isCameraPlayingLive(id);
                 
                 return `
                 <div class="video-wrapper group relative bg-black aspect-video rounded-xl overflow-hidden border border-slate-800/90 hover:border-emerald-500/40 transition-all duration-300 shadow-2xl flex items-center justify-center" id="wrapper-${id}">
@@ -1390,8 +1402,8 @@
                     return;
                 }
 
-                // Handle Realtime Snapshot Preview (desktop only, before user clicks Play)
-                if (!isMobileView && !playingLiveCameraIds.has(String(id))) {
+                // Handle Realtime Snapshot Preview (desktop non-admin, or paused by admin)
+                if (!isMobileView && !isCameraPlayingLive(id)) {
                     refreshCameraSnapshot(id);
                     snapshotTimers[id] = setInterval(() => refreshCameraSnapshot(id), 3000);
                     return;
