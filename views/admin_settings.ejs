@@ -29,6 +29,34 @@
             </div>
         </div>
     </form>
+
+    <!-- Custom Header Logo Upload -->
+    <div class="mt-8 pt-6 border-t border-gray-700/80">
+        <label class="block text-[10px] font-black text-gray-500 mb-3 uppercase tracking-widest">Logo Header Website (Pengganti Ikon Kamera)</label>
+        <div class="flex flex-col sm:flex-row sm:items-center gap-4 bg-gray-900/70 border border-gray-700/80 rounded-2xl p-4">
+            <div id="logoPreviewBox" class="w-16 h-16 rounded-2xl bg-gray-950 border border-gray-700 flex items-center justify-center overflow-hidden shrink-0">
+                <% if (site && site.logo) { %>
+                    <img id="logoPreviewImg" src="<%= base_path %><%= site.logo %>" alt="Logo Header" class="w-full h-full object-contain p-1">
+                <% } else { %>
+                    <svg id="logoDefaultSvg" class="w-7 h-7 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+                    </svg>
+                <% } %>
+            </div>
+            <div class="flex-1 min-w-0 space-y-2">
+                <input type="file" id="logoFileInput" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" class="block w-full text-xs text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-[10px] file:font-black file:uppercase file:tracking-wider file:bg-blue-600/20 file:text-blue-400 hover:file:bg-blue-600/30 cursor-pointer">
+                <p class="text-[11px] text-gray-400">Disarankan PNG/SVG transparan persegi atau landscape, maksimal 2 MB.</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="uploadSiteLogo()" id="btnUploadLogo" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 px-5 rounded-xl transition shadow-lg shadow-emerald-900/20 uppercase text-[10px] tracking-widest">
+                    Simpan Logo
+                </button>
+                <button type="button" onclick="resetSiteLogo()" class="bg-gray-800 hover:bg-rose-600/20 text-gray-300 hover:text-rose-400 border border-gray-700 hover:border-rose-500/40 font-bold py-2.5 px-4 rounded-xl transition uppercase text-[10px] tracking-widest">
+                    Reset
+                </button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <!-- Telegram Settings Section -->
@@ -185,6 +213,81 @@
         const res = await fetch('<%= base_path %>/admin/settings/web', { method: 'POST', body: formData });
         if (res.ok) showModal('Identitas website berhasil diperbarui!');
     };
+
+    // Custom Logo Upload Handle
+    let pendingLogoDataUrl = null;
+    document.getElementById('logoFileInput')?.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) {
+            pendingLogoDataUrl = null;
+            return;
+        }
+        if (file.size > 2 * 1024 * 1024) {
+            showModal('Ukuran file logo maksimal 2 MB!', 'error');
+            e.target.value = '';
+            pendingLogoDataUrl = null;
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            pendingLogoDataUrl = ev.target.result;
+            const box = document.getElementById('logoPreviewBox');
+            if (box) {
+                box.innerHTML = `<img id="logoPreviewImg" src="${pendingLogoDataUrl}" alt="Preview Logo" class="w-full h-full object-contain p-1">`;
+            }
+        };
+        reader.readAsDataURL(file);
+    });
+
+    async function uploadSiteLogo() {
+        if (!pendingLogoDataUrl) {
+            showModal('Pilih file gambar logo terlebih dahulu!', 'error');
+            return;
+        }
+        const btn = document.getElementById('btnUploadLogo');
+        if (btn) { btn.disabled = true; btn.textContent = 'Mengunggah...'; }
+        try {
+            const res = await fetch('<%= base_path %>/admin/settings/logo', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ logoData: pendingLogoDataUrl })
+            });
+            const data = await res.json();
+            if (data.success) {
+                pendingLogoDataUrl = null;
+                showModal('Logo header berhasil diperbarui!');
+                setTimeout(() => location.reload(), 1200);
+            } else {
+                showModal(data.message || 'Gagal mengunggah logo', 'error');
+            }
+        } catch (err) {
+            showModal('Terjadi kesalahan saat mengunggah logo', 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Simpan Logo'; }
+        }
+    }
+
+    async function resetSiteLogo() {
+        try {
+            const res = await fetch('<%= base_path %>/admin/settings/logo/reset', { method: 'POST' });
+            const data = await res.json();
+            if (data.success) {
+                pendingLogoDataUrl = null;
+                const box = document.getElementById('logoPreviewBox');
+                if (box) {
+                    box.innerHTML = `<svg id="logoDefaultSvg" class="w-7 h-7 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>`;
+                }
+                const inp = document.getElementById('logoFileInput');
+                if (inp) inp.value = '';
+                showModal('Logo dikembalikan ke ikon kamera default!');
+                setTimeout(() => location.reload(), 1200);
+            } else {
+                showModal(data.message || 'Gagal mereset logo', 'error');
+            }
+        } catch (err) {
+            showModal('Terjadi kesalahan sistem', 'error');
+        }
+    }
 
     // Telegram Settings Handle
     document.getElementById('telegramSettingsForm').onsubmit = async (e) => {

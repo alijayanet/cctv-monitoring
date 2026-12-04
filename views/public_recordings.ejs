@@ -85,10 +85,16 @@
     <nav class="bg-slate-900/90 backdrop-blur-md border-b border-slate-800 flex-none h-14 lg:h-16 flex items-center z-50">
         <div class="w-full px-4 lg:px-6 flex justify-between items-center gap-4">
             <!-- Left: Brand -->
-            <div class="flex items-center gap-4 cursor-pointer" onclick="window.location.href='<%= base_path %>/'">
-                <div class="hidden lg:flex p-2 bg-emerald-500/20 rounded-lg">
-                    <svg class="w-5 h-5 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                </div>
+            <div class="flex items-center gap-3.5 cursor-pointer" onclick="window.location.href='<%= base_path %>/'">
+                <% if (site && site.logo) { %>
+                    <div class="w-9 h-9 rounded-xl bg-slate-950 border border-emerald-500/30 flex items-center justify-center overflow-hidden shrink-0">
+                        <img src="<%= base_path %><%= site.logo %>" alt="<%= site.title %>" class="w-full h-full object-contain p-0.5">
+                    </div>
+                <% } else { %>
+                    <div class="hidden lg:flex p-2 bg-emerald-500/20 rounded-lg">
+                        <svg class="w-5 h-5 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                    </div>
+                <% } %>
                 <div>
                     <h1 class="text-sm font-black text-white tracking-tight uppercase leading-none"><%= site.title %></h1>
                     <p class="text-[9px] text-slate-500 font-bold uppercase tracking-widest mt-1"><%= site.footer %></p>

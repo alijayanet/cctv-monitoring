@@ -416,8 +416,8 @@ app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 
 app.use(cors());
-app.use(bodyParser.json());
-app.use(bodyParser.urlencoded({ extended: true }));
+app.use(bodyParser.json({ limit: '10mb' }));
+app.use(bodyParser.urlencoded({ extended: true, limit: '10mb' }));
 
 // Handle base_path prefix for incoming requests
 const basePath = config.server.base_path || '';
@@ -3478,6 +3478,86 @@ app.post('/admin/settings/web', requireAuth, (req, res) => {
     } catch (err) {
         console.error('[Settings] Error saving web settings:', err);
         res.status(500).json({ success: false, message: err.message });
+    }
+});
+
+// Upload custom header logo
+app.post('/admin/settings/logo', requireAuth, (req, res) => {
+    try {
+        const { logoData } = req.body || {};
+        if (!logoData || typeof logoData !== 'string') {
+            return res.status(400).json({ success: false, message: 'Data gambar logo tidak valid.' });
+        }
+
+        const match = logoData.match(/^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,(.+)$/i);
+        if (!match) {
+            return res.status(400).json({ success: false, message: 'Format harus PNG, JPG, WebP, GIF, atau SVG.' });
+        }
+
+        const mimeType = match[1].toLowerCase();
+        const ext = mimeType === 'jpeg' ? 'jpg' : (mimeType === 'svg+xml' ? 'svg' : mimeType);
+        const buffer = Buffer.from(match[2], 'base64');
+
+        if (!buffer.length || buffer.length > 2 * 1024 * 1024) {
+            return res.status(400).json({ success: false, message: 'Ukuran file logo maksimal 2 MB.' });
+        }
+
+        const uploadDir = path.join(__dirname, 'public', 'uploads');
+        if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+
+        // Remove previous custom logo files
+        for (const oldFile of fs.readdirSync(uploadDir)) {
+            if (/^site_logo\.[a-z0-9]+$/i.test(oldFile)) {
+                try { fs.unlinkSync(path.join(uploadDir, oldFile)); } catch (_) {}
+            }
+        }
+
+        const fileName = `site_logo.${ext}`;
+        fs.writeFileSync(path.join(uploadDir, fileName), buffer);
+
+        const logoUrl = `/uploads/${fileName}?v=${Date.now()}`;
+        const configPath = path.join(__dirname, 'config.json');
+        const currentConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        if (!currentConfig.site) currentConfig.site = {};
+        currentConfig.site.logo = logoUrl;
+        fs.writeFileSync(configPath, JSON.stringify(currentConfig, null, 4), 'utf8');
+
+        config.site = currentConfig.site;
+        app.locals.site = config.site;
+
+        res.json({ success: true, logo: logoUrl });
+    } catch (err) {
+        console.error('[Settings] Error uploading logo:', err);
+        res.status(500).json({ success: false, message: 'Gagal mengunggah logo: ' + err.message });
+    }
+});
+
+// Reset header logo back to default camera icon
+app.post('/admin/settings/logo/reset', requireAuth, (req, res) => {
+    try {
+        const uploadDir = path.join(__dirname, 'public', 'uploads');
+        if (fs.existsSync(uploadDir)) {
+            for (const oldFile of fs.readdirSync(uploadDir)) {
+                if (/^site_logo\.[a-z0-9]+$/i.test(oldFile)) {
+                    try { fs.unlinkSync(path.join(uploadDir, oldFile)); } catch (_) {}
+                }
+            }
+        }
+
+        const configPath = path.join(__dirname, 'config.json');
+        const currentConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+        if (currentConfig.site && currentConfig.site.logo) {
+            delete currentConfig.site.logo;
+            fs.writeFileSync(configPath, JSON.stringify(currentConfig, null, 4), 'utf8');
+        }
+
+        config.site = currentConfig.site || {};
+        app.locals.site = config.site;
+
+        res.json({ success: true });
+    } catch (err) {
+        console.error('[Settings] Error resetting logo:', err);
+        res.status(500).json({ success: false, message: 'Gagal mereset logo: ' + err.message });
     }
 });
 
